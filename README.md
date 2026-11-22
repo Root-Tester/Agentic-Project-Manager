@@ -111,18 +111,41 @@ npm.cmd run start:web
 ```
 
 Open `http://127.0.0.1:3000` for the landing page. Use **Explore demo** to
-view the synthetic, read-only sample company without credentials. If public
-company signup is enabled, choose **Create company**, submit the company and
-owner details, and verify the owner email from the delivered link. Otherwise,
-an allowlisted platform administrator creates the company and its first
-owner. Company HR provisions employees, whose temporary passwords must be
-changed at first sign-in. HR managers verify new hires and organize them into
-teams. HR can update verified employees' working, leave, retired, or fired
-status; non-working status disables that employee's access to the company.
-Manager dashboards show project and task evidence, not automated employee
-ratings or employment decisions. Public individual/personal-workspace signup
-is disabled. The frontend proxies API calls to port `4000`. Stop either
-server with **Ctrl+C**.
+view the synthetic, read-only sample company without credentials. Users can
+register a new company through open self-service registration (**Create company**),
+becoming the initial owner account. Alternatively, an allowlisted platform
+administrator can create the company and its first owner.
+
+The platform provides a comprehensive role and capability hierarchy:
+- **Governance & Executives:** Owners, founders, co-founders, board members,
+  shareholders, chairmen, presidents, CEOs, managing directors, and top-level
+  executives.
+- **Human Resources & Operations:** HR managers and HR coordinators.
+- **Delivery & Execution:** Project managers, team leads, engineers, and employees.
+
+Session tokens persist seamlessly across browser refreshes, with token lifespans
+tuned for enterprise workflows: **15 hours** for standard employees and **20 hours**
+for owners, founders, board members, CEOs, and top-level executives.
+
+Company administrators and HR provision employees individually or via verified
+spreadsheet upload (fast linear XLSX/CSV parsing). Temporary passwords must be
+changed at first sign-in, with password recovery available to administrators.
+The People & Access management view includes enterprise-grade lifecycle tooling:
+- **Mass Hiring:** Multi-candidate selection allows HR managers and administrators
+  to verify batches of pending hires simultaneously, with optional immediate team
+  assignment.
+- **Bulk Layoffs & Deprovisioning:** Batch selection for bulk employee deletion
+  permanently removes selected records in atomic transactions and automatically
+  cascades across all workspace project rosters (`employees_json`).
+- **Privacy Protections:** Field-level redaction automatically protects sensitive
+  fields (email, access role, employment status) when viewed by non-authorized team
+  members, while providing full visibility to authorized leadership and HR.
+
+The backend is hardened for cloud performance with reverse proxy trust (`trust proxy`),
+proxy-aware rate limiting (5,000 requests per 15-minute window), HTTP keep-alive socket
+tuning (65s/66s) to eliminate dropped cloud connections, optional background keep-alive
+pings for zero cold starts on free tiers, and client-side auto-retry with exponential
+backoff. Stop either server with **Ctrl+C**.
 
 Gemini keys entered in the task-generation UI are held in page memory and sent
 to the authenticated backend for provider requests; they are not saved to

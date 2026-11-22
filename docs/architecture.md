@@ -70,9 +70,15 @@ claims that the project completed a formal benchmark against every alternative.
   package for the hosted single-instance deployment.
 - **Express:** provides the JSON API and middleware boundary for authentication,
   tenant membership, permissions, request validation, and response handling.
+  Configured with `trust proxy: 1` to resolve client IPs accurately behind cloud
+  load balancers and reverse proxies. Employs user-keyed rate limiting (default
+  5,000 requests per 15-minute window) and tuned HTTP keep-alive timeouts (65s/66s)
+  to ensure high concurrency and prevent dropped cloud connections.
 - **React and Vite:** provide the interactive browser application and a
   production bundle that can be served by the API or hosted separately behind
-  a same-origin proxy.
+  a same-origin proxy. The client includes automated request retry with
+  exponential backoff to seamlessly recover from transient 429, 502, 503, or
+  504 network events.
 - **SQLite:** stores hosted accounts, companies, memberships, employee
   onboarding, teams, workspaces, task documents, discussions, notifications,
   and audit events in a local database file. Transactions and tenant-scoped
@@ -83,10 +89,14 @@ claims that the project completed a formal benchmark against every alternative.
   storage by default and can optionally use MongoDB when explicitly
   configured; that adapter is not used by the hosted web application.
 - **HS256 JWTs, `bcrypt`, and AES-256-GCM:** provide signed, time-limited
-  bearer sessions, salted bcrypt password hashing (cost factor 12) with scrypt
-  backward compatibility, and authenticated AES-256-GCM data encryption without
-  an external identity provider. JWT signatures do not encrypt traffic; remote
-  use still requires HTTPS.
+  bearer sessions, salted bcrypt password hashing (cost factor 10 with event-loop
+  yielding via `setImmediate` during batch operations) with scrypt backward
+  compatibility, and authenticated AES-256-GCM data encryption without an external
+  identity provider. JWT signatures do not encrypt traffic; remote use still
+  requires HTTPS.
+- **Linear Sheet Parser:** parses large Excel (.xlsx) and CSV spreadsheets using
+  a streaming, linear index-based algorithm that avoids catastrophic regular expression
+  backtracking, ensuring sub-second parsing times during mass onboarding.
 - **Docker:** packages the web app and API for a container platform such as
   Hugging Face Spaces. Persistent storage must be configured separately from
   the image for data to survive container replacement.
@@ -129,18 +139,34 @@ CLI entry -> command adapter -> task/release services
   add team members directly, and the platform automatically generates credentials
   (login ID and secure password) for them. Multiple role-based access levels
   (`owner`, `admin`, `editor`, `viewer`, plus fine-grained capability profiles)
-  enforce tenant boundaries and responsibilities. Sessions use platform-generated
-  session IDs valid for 12 hours (standard users) or 18 hours (CEO, executive,
+  enforce tenant boundaries and responsibilities across the entire corporate
+  hierarchy (owners, founders, co-founders, board members, shareholders, chairmen,
+  presidents, CEOs, managing directors, executives, HR managers, HR coordinators,
+  project managers, team leads, and employees). Sessions use platform-generated
+  session IDs valid for 15 hours (standard employees) or 20 hours (CEO, executive,
   and owner accounts), preserved across page refreshes until voluntary logout or
   automatic expiration. Every user with a platform-generated password must set a
   new private password upon first login. Administrators, HR, and owners can
   recover/reset lost initial passwords, access departing/fired employee accounts
   for task handover and reassignment, and permanently delete accounts once work
   handouts are complete. The platform supports uploading Excel (.xlsx) and CSV
-  spreadsheets with automated normalization and an online interactive inspection
+  spreadsheets with automated linear normalization and an online interactive inspection
   sheet where responsible persons can edit, add, or delete entries, and verify
-  the full document before batch provisioning accounts and credentials. Signed
-  bearer JWTs are authenticated server-side.
+  the full document before batch provisioning accounts and credentials.
+- Mass hiring and layoff workflows provide scalable roster management:
+  - **Mass Hiring & Bulk Verification:** HR managers and administrators can batch-select
+    pending candidates and verify them simultaneously, optionally assigning them to
+    teams in a single operation (`bulkVerifyEmployees`).
+  - **Mass Layoffs & Cascading Deletion:** Bulk employee deletion (`bulkDeleteEmployees`)
+    runs inside atomic SQLite transactions, removing target records and automatically
+    cascading across all workspace rosters (`workspaces.employees_json`), ensuring
+    clean synchronization between corporate directories and active project teams.
+  - **Field-Level Privacy Redaction:** Directory listings (`listEmployees`) enforce
+    field-level access control: authorized personnel (owners, admins, top-level
+    executives, HR managers, HR) receive complete employee details, while standard
+    team members view redacted records (`email`, `accessRole`, and `status` masked as
+    `[Protected]`).
+  - Signed bearer JWTs are authenticated server-side.
 - `shared/organization/job-catalog.js` provides company-type-specific job title
   and department choices. Company employee access, verification, team
   assignment, and organization progress routes live under the tenant API and

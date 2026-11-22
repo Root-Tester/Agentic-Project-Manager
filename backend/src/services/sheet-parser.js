@@ -61,66 +61,110 @@ export function parseXlsx(buffer) {
   const zip = new AdmZip(buffer);
   const zipEntries = zip.getEntries();
 
-  // 1. Shared strings
+  // 1. Shared strings using linear scanning
   const sharedStrings = [];
   const sharedStringsEntry = zipEntries.find(e => e.entryName === 'xl/sharedStrings.xml');
   if (sharedStringsEntry) {
     const xml = sharedStringsEntry.getData().toString('utf8');
-    // Extract each <si> item
-    const siRegex = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
-    let siMatch;
-    while ((siMatch = siRegex.exec(xml)) !== null) {
-      const siContent = siMatch[1];
-      const tMatches = siContent.match(/<t\b[^>]*>([\s\S]*?)<\/t>/g) || [];
-      const text = tMatches.map(t => t.replace(/<[^>]+>/g, '')).join('');
+    let siStart = 0;
+    while ((siStart = xml.indexOf('<si', siStart)) !== -1) {
+      const siEnd = xml.indexOf('</si>', siStart);
+      if (siEnd === -1) break;
+      const siContent = xml.slice(siStart, siEnd);
+
+      let text = '';
+      let tStart = 0;
+      while ((tStart = siContent.indexOf('<t', tStart)) !== -1) {
+        const tOpenEnd = siContent.indexOf('>', tStart);
+        if (tOpenEnd === -1 || tOpenEnd > siEnd) break;
+        const tClose = siContent.indexOf('</t>', tOpenEnd);
+        if (tClose === -1) break;
+        text += siContent.slice(tOpenEnd + 1, tClose);
+        tStart = tClose + 4;
+      }
       sharedStrings.push(decodeXml(text));
+      siStart = siEnd + 5;
     }
   }
 
-  // 2. Sheet XML (prefer sheet1.xml or first worksheet)
+  // 2. Sheet XML using linear scanning
   const sheetEntry = zipEntries.find(e => e.entryName === 'xl/worksheets/sheet1.xml') ||
     zipEntries.find(e => e.entryName.startsWith('xl/worksheets/sheet'));
   if (!sheetEntry) return [];
 
   const sheetXml = sheetEntry.getData().toString('utf8');
   const rows = [];
-  const rowRegex = /<row\b[^>]*>([\s\S]*?)<\/row>/g;
-  let rowMatch;
+  let rowStart = 0;
 
-  while ((rowMatch = rowRegex.exec(sheetXml)) !== null) {
-    const rowContent = rowMatch[1];
-    const cellRegex = /<c\b([^>]*)>([\s\S]*?)<\/c>/g;
-    let cellMatch;
+  while ((rowStart = sheetXml.indexOf('<row', rowStart)) !== -1) {
+    const rowOpenEnd = sheetXml.indexOf('>', rowStart);
+    if (rowOpenEnd === -1) break;
+    const rowEnd = sheetXml.indexOf('</row>', rowOpenEnd);
+    if (rowEnd === -1) break;
+
+    const rowContent = sheetXml.slice(rowOpenEnd + 1, rowEnd);
     const rowCells = [];
+    let cStart = 0;
 
-    while ((cellMatch = cellRegex.exec(rowContent)) !== null) {
-      const attrs = cellMatch[1];
-      const cellBody = cellMatch[2];
+    while ((cStart = rowContent.indexOf('<c', cStart)) !== -1) {
+      const cOpenEnd = rowContent.indexOf('>', cStart);
+      if (cOpenEnd === -1) break;
 
-      const rMatch = attrs.match(/r="([A-Z]+)(\d+)"/);
-      const isString = /t="s"/.test(attrs);
-      const isInlineStr = /t="inlineStr"/.test(attrs);
+      const isSelfClosing = rowContent[cOpenEnd - 1] === '/';
+      let cEnd = isSelfClosing ? cOpenEnd + 1 : rowContent.indexOf('</c>', cOpenEnd);
+      if (!isSelfClosing && cEnd === -1) break;
+
+      const attrs = rowContent.slice(cStart, cOpenEnd);
+      const cellBody = isSelfClosing ? '' : rowContent.slice(cOpenEnd + 1, cEnd);
+
+      // Extract column coordinate r="A1"
+      let colIdx = rowCells.length;
+      const rIdx = attrs.indexOf('r="');
+      if (rIdx !== -1) {
+        const rEnd = attrs.indexOf('"', rIdx + 3);
+        if (rEnd !== -1) {
+          const coord = attrs.slice(rIdx + 3, rEnd);
+          const letters = coord.replace(/[0-9]/g, '');
+          if (letters) colIdx = columnLetterToIndex(letters);
+        }
+      }
+
+      const isString = attrs.includes('t="s"');
+      const isInlineStr = attrs.includes('t="inlineStr"');
 
       let val = '';
       if (isString) {
-        const vMatch = cellBody.match(/<v>(\d+)<\/v>/);
-        if (vMatch) {
-          const sIdx = Number.parseInt(vMatch[1], 10);
-          val = sharedStrings[sIdx] || '';
+        const vStart = cellBody.indexOf('<v>');
+        if (vStart !== -1) {
+          const vEnd = cellBody.indexOf('</v>', vStart + 3);
+          if (vEnd !== -1) {
+            const sIdx = Number.parseInt(cellBody.slice(vStart + 3, vEnd), 10);
+            val = sharedStrings[sIdx] || '';
+          }
         }
       } else if (isInlineStr) {
-        const tMatch = cellBody.match(/<t\b[^>]*>([\s\S]*?)<\/t>/);
-        val = tMatch ? decodeXml(tMatch[1]) : '';
+        const tStart = cellBody.indexOf('<t');
+        if (tStart !== -1) {
+          const tOpenEnd = cellBody.indexOf('>', tStart);
+          const tEnd = cellBody.indexOf('</t>', tOpenEnd);
+          if (tOpenEnd !== -1 && tEnd !== -1) {
+            val = decodeXml(cellBody.slice(tOpenEnd + 1, tEnd));
+          }
+        }
       } else {
-        const vMatch = cellBody.match(/<v>([\s\S]*?)<\/v>/);
-        val = vMatch ? decodeXml(vMatch[1]) : '';
+        const vStart = cellBody.indexOf('<v>');
+        if (vStart !== -1) {
+          const vEnd = cellBody.indexOf('</v>', vStart + 3);
+          if (vEnd !== -1) {
+            val = decodeXml(cellBody.slice(vStart + 3, vEnd));
+          }
+        }
       }
 
-      const colIdx = rMatch ? columnLetterToIndex(rMatch[1]) : rowCells.length;
       rowCells[colIdx] = String(val).trim();
+      cStart = isSelfClosing ? cEnd : cEnd + 4;
     }
 
-    // Fill holes in row
     const normalizedRow = [];
     for (let c = 0; c < rowCells.length; c++) {
       normalizedRow.push(rowCells[c] || '');
@@ -128,6 +172,7 @@ export function parseXlsx(buffer) {
     if (normalizedRow.some(c => c.length > 0)) {
       rows.push(normalizedRow);
     }
+    rowStart = rowEnd + 6;
   }
 
   return rows;

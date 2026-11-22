@@ -8,13 +8,16 @@ project tasks, and delivery progress into one company environment. Optional
 AI-assisted task generation can turn a milestone and team information into a
 proposed task list; people review and manage the resulting work.
 
-The hosted web application is company-first. Depending on deployment
-configuration, an allowlisted platform administrator can create a company and
-its first owner, or a company owner can register directly and verify their
-email before accessing the new company. Company administrators and HR
-provision employees. An HR manager or company administrator reviews new hires
-before their company access is activated. Approved employees can be organized
-into teams and associated with project workspaces.
+The hosted web application is company-first. Users can create a company
+through open self-service registration and become the initial owner, or an
+allowlisted platform administrator can provision the company and its initial
+owner. Company leadership and HR provision employees individually or in bulk via
+spreadsheet imports (fast linear XLSX/CSV parsing). The platform provides
+enterprise-scale employee lifecycle tooling, including mass hiring batch
+verifications with optional team assignment, bulk layoffs and account
+deprovisioning with automatic workspace roster synchronization, and field-level
+privacy protections that safeguard sensitive employee details from unauthorized
+viewers.
 
 ## The problem it addresses
 
@@ -23,16 +26,23 @@ often kept in separate tools or informal documents. That makes it harder for
 company owners, HR, managers, and team members to share a consistent view of
 who is working on what.
 
-APM is designed to provide a shared, role-aware view of those workflows:
+APM is designed to provide a shared, role-aware view of those workflows across the entire organization:
 
-- Company owners and administrators set up the company and control access.
-- HR adds hires and maintains employee records.
-- HR managers review submitted hires and organize approved employees into
-  teams.
-- Managers and team leaders can review the projects and task progress made
-  visible to their role.
-- Employees use assigned project work, discussions, and task status to
-  coordinate delivery.
+- **Executive & Board Governance:** Owners, founders, board members, shareholders,
+  CEOs, managing directors, and top-level executives maintain high-level oversight
+  across company operations and benefit from 20-hour extended sessions.
+- **Human Resources & People Operations:** HR managers and HR coordinators review
+  submitted candidates, perform mass hiring verifications with immediate team
+  assignment, manage working/leave/deprovisioned statuses, coordinate task handover
+  reassignment, and conduct bulk deprovisioning or layoffs when needed.
+- **Privacy & Role-Aware Visibility:** Sensitive employee data (email, access role,
+  and employment status) is automatically redacted as `[Protected]` for unauthorized
+  viewers, while remaining fully visible to authorized leadership and HR.
+- **Project Managers & Team Leads:** Review project delivery, oversee milestones,
+  manage workspace rosters, and guide task execution.
+- **Team Members & Employees:** Benefit from 15-hour persistent sessions, access
+  assigned project work and discussions, update task progress, and collaborate in
+  a structured, privacy-preserving environment.
 
 ## What the software does not decide
 

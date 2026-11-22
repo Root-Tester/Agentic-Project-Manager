@@ -372,7 +372,7 @@ export class WorkspaceRepository {
     };
   }
 
-  async listEmployees(tenantId, { subject, accessRole } = {}) {
+  async listEmployees(tenantId, { subject, accessRole, isAuthorized = true } = {}) {
     const base = `
       SELECT e.employee_id AS employeeId, e.subject, e.employee_code AS employeeCode,
         e.email, e.display_name AS displayName, e.job_title AS jobTitle,
@@ -419,10 +419,26 @@ export class WorkspaceRepository {
       values.push({ teamId: team.teamId, name: team.teamName });
       teamsByEmployee.set(team.employeeId, values);
     }
-    return rows.map(employee => ({
-      ...employee,
-      teams: teamsByEmployee.get(employee.employeeId) || []
-    }));
+    return rows.map(employee => {
+      const teams = teamsByEmployee.get(employee.employeeId) || [];
+      if (!isAuthorized) {
+        return {
+          employeeId: employee.employeeId,
+          employeeCode: employee.employeeCode,
+          displayName: employee.displayName,
+          jobTitle: employee.jobTitle,
+          department: employee.department,
+          experienceLevel: employee.experienceLevel,
+          verificationStatus: employee.verificationStatus,
+          employmentStatus: employee.employmentStatus,
+          teams
+        };
+      }
+      return {
+        ...employee,
+        teams
+      };
+    });
   }
 
   async verifyEmployee(tenantId, employeeId, verifiedBy, teamId = '') {
@@ -460,6 +476,91 @@ export class WorkspaceRepository {
         ).run(tenantId, teamId, employeeId, verifiedBy, now);
       }
       return { ...employee, verificationStatus: 'verified', employmentStatus: 'working' };
+    });
+  }
+
+  async bulkVerifyEmployees(tenantId, employeeIds, verifiedBy, teamId = '') {
+    const now = new Date().toISOString();
+    return this.transaction(() => {
+      if (teamId && !this.database.prepare(
+        'SELECT 1 FROM company_teams WHERE tenant_id = ? AND team_id = ?'
+      ).get(tenantId, teamId)) {
+        throw new Error('The selected team does not exist in this company.');
+      }
+
+      const getEmp = this.database.prepare(
+        `SELECT employee_id AS employeeId, subject, verification_status AS verificationStatus,
+                employee_code AS employeeCode, display_name AS displayName, job_title AS jobTitle,
+                department, experience_level AS experienceLevel
+         FROM employees WHERE tenant_id = ? AND employee_id = ?`
+      );
+      const updateEmp = this.database.prepare(
+        `UPDATE employees SET verification_status = 'verified',
+          employment_status = 'working', verified_by = ?, updated_at = ?
+         WHERE tenant_id = ? AND employee_id = ?`
+      );
+      const updateMember = this.database.prepare(
+        `UPDATE memberships SET status = 'active', updated_at = ?
+         WHERE tenant_id = ? AND subject = ?`
+      );
+      const assignTeam = teamId ? this.database.prepare(
+        `INSERT OR IGNORE INTO team_assignments
+          (tenant_id, team_id, employee_id, assigned_by, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      ) : null;
+
+      let verifiedCount = 0;
+      const errors = [];
+      const verifiedList = [];
+
+      for (const id of employeeIds) {
+        const employee = getEmp.get(tenantId, id);
+        if (!employee) {
+          errors.push({ id, error: 'Employee not found.' });
+          continue;
+        }
+        if (employee.verificationStatus !== 'pending') {
+          errors.push({ id, error: 'Only pending employees can be verified.' });
+          continue;
+        }
+        updateEmp.run(verifiedBy, now, tenantId, id);
+        if (employee.subject) {
+          updateMember.run(now, tenantId, employee.subject);
+        }
+        if (assignTeam) {
+          assignTeam.run(tenantId, teamId, id, verifiedBy, now);
+        }
+        verifiedCount++;
+        verifiedList.push({
+          Employee_ID: employee.employeeCode,
+          Employee_Name: employee.displayName,
+          Role: employee.jobTitle,
+          Department: employee.department,
+          experience_level: employee.experienceLevel
+        });
+      }
+
+      if (verifiedList.length > 0) {
+        const workspaces = this.database.prepare(
+          'SELECT workspace_id AS workspaceId, employees_json AS employeesJson FROM workspaces WHERE tenant_id = ?'
+        ).all(tenantId);
+        for (const ws of workspaces) {
+          try {
+            const list = Array.isArray(JSON.parse(ws.employeesJson)) ? JSON.parse(ws.employeesJson) : [];
+            const existingCodes = new Set(list.map(e => e.Employee_ID || e.employee_id || e.employeeCode));
+            const toAdd = verifiedList.filter(e => !existingCodes.has(e.Employee_ID));
+            if (toAdd.length > 0) {
+              const merged = [...list, ...toAdd];
+              this.database.prepare(
+                'UPDATE workspaces SET employees_json = ?, updated_at = ? WHERE tenant_id = ? AND workspace_id = ?'
+              ).run(JSON.stringify(merged), now, tenantId, ws.workspaceId);
+              this.cache.set(tenantId, ws.workspaceId, 'employees', merged);
+            }
+          } catch {}
+        }
+      }
+
+      return { verifiedCount, errors };
     });
   }
 
@@ -584,7 +685,90 @@ export class WorkspaceRepository {
         'DELETE FROM memberships WHERE tenant_id = ? AND subject = ?'
       ).run(tenantId, employee.subject);
 
+      // Automatically sync and remove from all workspace employee rosters in this organization
+      const workspaces = this.database.prepare(
+        'SELECT workspace_id AS workspaceId, employees_json AS employeesJson FROM workspaces WHERE tenant_id = ?'
+      ).all(tenantId);
+      for (const ws of workspaces) {
+        if (ws.employeesJson) {
+          try {
+            const list = JSON.parse(ws.employeesJson);
+            if (Array.isArray(list)) {
+              const filtered = list.filter(item =>
+                (item.Employee_ID || item.employee_id || item.employeeCode) !== employee.employeeCode
+              );
+              if (filtered.length !== list.length) {
+                this.database.prepare(
+                  'UPDATE workspaces SET employees_json = ?, updated_at = ? WHERE tenant_id = ? AND workspace_id = ?'
+                ).run(JSON.stringify(filtered), now, tenantId, ws.workspaceId);
+                this.cache.set(tenantId, ws.workspaceId, 'employees', filtered);
+              }
+            }
+          } catch {}
+        }
+      }
+
       return { success: true, employeeCode: employee.employeeCode, subject: employee.subject };
+    });
+  }
+
+  async bulkDeleteEmployees(tenantId, employeeIds) {
+    const now = new Date().toISOString();
+    return this.transaction(() => {
+      const getEmp = this.database.prepare(
+        'SELECT subject, employee_code AS employeeCode FROM employees WHERE tenant_id = ? AND employee_id = ?'
+      );
+      const delAssign = this.database.prepare(
+        'DELETE FROM team_assignments WHERE tenant_id = ? AND employee_id = ?'
+      );
+      const delEmp = this.database.prepare(
+        'DELETE FROM employees WHERE tenant_id = ? AND employee_id = ?'
+      );
+      const delMember = this.database.prepare(
+        'DELETE FROM memberships WHERE tenant_id = ? AND subject = ?'
+      );
+
+      const deletedCodes = new Set();
+      let deletedCount = 0;
+
+      for (const id of employeeIds) {
+        const employee = getEmp.get(tenantId, id);
+        if (!employee) continue;
+
+        delAssign.run(tenantId, id);
+        delEmp.run(tenantId, id);
+        if (employee.subject) {
+          delMember.run(tenantId, employee.subject);
+        }
+        deletedCodes.add(employee.employeeCode);
+        deletedCount++;
+      }
+
+      if (deletedCodes.size > 0) {
+        const workspaces = this.database.prepare(
+          'SELECT workspace_id AS workspaceId, employees_json AS employeesJson FROM workspaces WHERE tenant_id = ?'
+        ).all(tenantId);
+        for (const ws of workspaces) {
+          if (ws.employeesJson) {
+            try {
+              const list = JSON.parse(ws.employeesJson);
+              if (Array.isArray(list)) {
+                const filtered = list.filter(item =>
+                  !deletedCodes.has(item.Employee_ID || item.employee_id || item.employeeCode)
+                );
+                if (filtered.length !== list.length) {
+                  this.database.prepare(
+                    'UPDATE workspaces SET employees_json = ?, updated_at = ? WHERE tenant_id = ? AND workspace_id = ?'
+                  ).run(JSON.stringify(filtered), now, tenantId, ws.workspaceId);
+                  this.cache.set(tenantId, ws.workspaceId, 'employees', filtered);
+                }
+              }
+            } catch {}
+          }
+        }
+      }
+
+      return { deletedCount, employeeCodes: Array.from(deletedCodes) };
     });
   }
 
@@ -1381,6 +1565,16 @@ export class WorkspaceRepository {
     return result.changes > 0;
   }
 
+  getRosterFromEmployees(tenantId) {
+    return this.database.prepare(
+      `SELECT employee_code AS Employee_ID, display_name AS Employee_Name,
+              job_title AS Role, department AS Department, experience_level AS experience_level
+       FROM employees
+       WHERE tenant_id = ? AND verification_status = 'verified' AND employment_status = 'working'
+       ORDER BY display_name COLLATE NOCASE`
+    ).all(tenantId);
+  }
+
   async getDocument(tenantId, workspaceId, type) {
     const column = DOCUMENT_COLUMNS.get(type);
     if (!column) throw new Error(`Unsupported document type: ${type}`);
@@ -1389,7 +1583,11 @@ export class WorkspaceRepository {
     const row = this.database.prepare(
       `SELECT ${column} AS value FROM workspaces WHERE tenant_id = ? AND workspace_id = ?`
     ).get(tenantId, workspaceId);
-    const value = parseJson(row?.value);
+    let value = parseJson(row?.value);
+    if (type === 'employees' && (!value || (Array.isArray(value) && value.length === 0))) {
+      const orgRoster = this.getRosterFromEmployees(tenantId);
+      if (orgRoster.length > 0) value = orgRoster;
+    }
     if (value !== null) this.cache.set(tenantId, workspaceId, type, value);
     return type === 'tasks' ? normalizeTaskStatuses(value) : value;
   }
@@ -1403,7 +1601,11 @@ export class WorkspaceRepository {
     const documents = {};
     for (const type of DOCUMENT_COLUMNS.keys()) {
       const cached = this.cache.get(tenantId, workspaceId, type);
-      const value = cached !== undefined ? cached : parseJson(row[type]);
+      let value = cached !== undefined ? cached : parseJson(row[type]);
+      if (type === 'employees' && (!value || (Array.isArray(value) && value.length === 0))) {
+        const orgRoster = this.getRosterFromEmployees(tenantId);
+        if (orgRoster.length > 0) value = orgRoster;
+      }
       documents[type] = type === 'tasks' ? normalizeTaskStatuses(value) : value;
       if (cached === undefined && value !== null) this.cache.set(tenantId, workspaceId, type, value);
     }

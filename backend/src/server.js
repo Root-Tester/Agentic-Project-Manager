@@ -33,6 +33,9 @@ export async function startServer({ env = process.env } = {}) {
       const instance = app.listen(config.port, '0.0.0.0', () => resolve(instance));
       instance.once('error', reject);
     });
+    server.keepAliveTimeout = 65000;
+    server.headersTimeout = 66000;
+    server.requestTimeout = 30000;
   } catch (error) {
     try {
       storage.close();
@@ -47,10 +50,23 @@ export async function startServer({ env = process.env } = {}) {
   const bindAddress = `0.0.0.0:${config.port}`;
   console.log(`Backend API listening on ${bindAddress}; health check: http://127.0.0.1:${config.port}/healthz`);
 
+  const keepAliveUrl = env.RENDER_EXTERNAL_URL || env.APM_KEEP_ALIVE_URL;
+  let keepAliveInterval = null;
+  if (keepAliveUrl) {
+    const pingTarget = `${keepAliveUrl.replace(/\/$/, '')}/healthz`;
+    keepAliveInterval = setInterval(async () => {
+      try {
+        await fetch(pingTarget, { signal: AbortSignal.timeout(5000) });
+      } catch {}
+    }, 10 * 60 * 1000);
+    keepAliveInterval.unref?.();
+  }
+
   let closing = false;
   const close = async () => {
     if (closing) return;
     closing = true;
+    if (keepAliveInterval) clearInterval(keepAliveInterval);
     await new Promise((resolve, reject) => {
       server.close(error => error ? reject(error) : resolve());
     });

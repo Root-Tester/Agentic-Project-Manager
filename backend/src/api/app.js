@@ -42,6 +42,7 @@ export function createApiApp({
   if (!config || !repository) throw new Error('Backend config and workspace repository are required.');
 
   const app = express();
+  app.set('trust proxy', 1);
   const registerLimiter = rateLimit({
     windowMs: 60 * 60 * 1000,
     limit: 5,
@@ -96,7 +97,8 @@ export function createApiApp({
     next();
   });
   app.use(express.json({ limit: '2mb', strict: true }));
-  app.get('/healthz', (req, res) => res.json({ status: 'ok' }));
+  app.get('/healthz', (req, res) => res.json({ status: 'ok', uptime: process.uptime(), timestamp: Date.now() }));
+  app.get('/ping', (req, res) => res.json({ status: 'ok', time: Date.now() }));
   app.get('/api/v1/policies', (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.json({ policies: getSecurityAndUserPolicies() });
@@ -193,9 +195,11 @@ export function createApiApp({
     : verifyToken;
   const authenticatedApiLimiter = rateLimit({
     windowMs: config.rateLimitWindowMs || 15 * 60 * 1000,
-    max: config.rateLimitMax || 100,
+    max: config.rateLimitMax || 5000,
     standardHeaders: true,
-    legacyHeaders: false
+    legacyHeaders: false,
+    keyGenerator: (req) => req.headers.authorization?.slice(0, 32) || req.ip || 'global',
+    message: { error: 'Rate limit exceeded. Please wait a moment.' }
   });
   app.use(
     '/api/v1/tenants',

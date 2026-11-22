@@ -7,7 +7,7 @@ const scrypt = promisify(scryptCallback);
 const ISSUER = 'agentic-project-manager';
 const AUDIENCE = 'agentic-project-manager-web';
 const SCRYPT_KEY_LENGTH = 64;
-const BCRYPT_ROUNDS = 12;
+const BCRYPT_ROUNDS = 10;
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync(randomBytes(16).toString('hex'), 10);
 
 function normalizeEmail(email) {
@@ -299,6 +299,8 @@ export function createAccountAuth({ repository, secret, platformAdminEmails = []
       const errors = [];
       for (const item of employees) {
         try {
+          // Yield to event loop so incoming HTTP requests and health checks aren't starved
+          await new Promise(resolve => setImmediate(resolve));
           const res = await this.provisionEmployee(item, tenantId, actorSubject);
           results.push({
             employee: res.employee,

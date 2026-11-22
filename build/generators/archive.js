@@ -6,11 +6,13 @@
  */
 
 import fs from 'fs-extra';
-import { ZipArchive } from 'archiver';
+import archiver from 'archiver';
 import { pipeline } from 'node:stream/promises';
 
 export async function createZipArchive(sourceDir, outputPath) {
-  const archive = new ZipArchive({
+  const archive = typeof archiver === 'function' ? archiver('zip', {
+    zlib: { level: 9 }
+  }) : new (archiver.ZipArchive || archiver)({
     zlib: { level: 9 }
   });
 

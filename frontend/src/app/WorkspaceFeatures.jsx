@@ -811,6 +811,9 @@ function EmployeeManagementPanel({ user, tenantId, role, profile, workspaceId, o
   const canVerify = isOwner || userProfile === 'hr-manager';
   const canManageWork = isOwner || ['hr-manager', 'hr', 'manager'].includes(userProfile);
   const canCreateTeams = canVerify;
+  const canDelete = isTopLevelOrAdmin || canProvision || userProfile === 'hr-manager';
+  const [selectedIds, setSelectedIds] = useState(new Set());
+  const [bulkTeamId, setBulkTeamId] = useState('');
 
   const availableEmployees = (Array.isArray(employees) ? employees : []).filter(employee =>
     employee && employee.verificationStatus === 'verified' && employee.employmentStatus === 'working'
@@ -1146,6 +1149,84 @@ function EmployeeManagementPanel({ user, tenantId, role, profile, workspaceId, o
       await loadAll();
     } catch (error) {
       onError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const toggleSelect = id => {
+    setSelectedIds(current => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectAll = () => {
+    if (selectedIds.size === employees.length) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(employees.map(e => e.employeeId)));
+    }
+  };
+
+  const selectAllPending = () => {
+    const pending = employees.filter(e => e.verificationStatus === 'pending');
+    setSelectedIds(new Set(pending.map(e => e.employeeId)));
+  };
+
+  const clearSelection = () => {
+    setSelectedIds(new Set());
+  };
+
+  async function executeBulkVerify() {
+    const pendingSelected = employees
+      .filter(e => selectedIds.has(e.employeeId) && e.verificationStatus === 'pending')
+      .map(e => e.employeeId);
+    if (!pendingSelected.length) {
+      onError('None of the selected candidates are pending verification.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await apiRequest(
+        tenantPath(tenantId, '/employees/bulk-verify'),
+        user.access_token,
+        {
+          method: 'POST',
+          body: JSON.stringify({ employeeIds: pendingSelected, teamId: bulkTeamId })
+        }
+      );
+      setSelectedIds(new Set());
+      await loadAll();
+    } catch (err) {
+      onError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function executeBulkDelete() {
+    const toDelete = Array.from(selectedIds);
+    if (!toDelete.length) return;
+    if (!window.confirm(`Permanently delete ${toDelete.length} selected employee account(s) (layoff / bulk removal)? All tasks and rosters will be updated.`)) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await apiRequest(
+        tenantPath(tenantId, '/employees/bulk-delete'),
+        user.access_token,
+        {
+          method: 'POST',
+          body: JSON.stringify({ employeeIds: toDelete })
+        }
+      );
+      setSelectedIds(new Set());
+      await loadAll();
+    } catch (err) {
+      onError(err.message);
     } finally {
       setBusy(false);
     }
@@ -1492,120 +1573,215 @@ function EmployeeManagementPanel({ user, tenantId, role, profile, workspaceId, o
         <button disabled={busy}>{busy ? 'Saving…' : 'Submit hire for verification'}</button>
       </form>}
       <section className="panel feature-panel">
-        <h3>Employee records</h3>
-        {employees.length ? <ul className="member-list">{employees.map(employee => (
-          <li key={employee.employeeId} className="organization-employee">
-            <div className="employee-directory-entry">
-              <strong>
-                {employee.displayName}
-                {employee.accountStatus === 'disabled' && (
-                  <span className="badge-danger" style={{ marginLeft: 8, fontSize: '0.8em', padding: '2px 6px', borderRadius: 4 }}>Blocked</span>
-                )}
-              </strong>
-              <span>{employee.jobTitle} · {employee.department} · {employee.accessRole}</span>
-              <small>{employee.employeeCode} · {employee.email} · {employee.experienceLevel}</small>
-              <small>{employee.verificationStatus.replaceAll('-', ' ')} · {employee.employmentStatus.replaceAll('-', ' ')}</small>
-              {employee.teams.length > 0 && <small>Teams: {employee.teams.map(team => team.name).join(', ')}</small>}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '14px' }}>
+          <h3 style={{ margin: 0 }}>Employee records</h3>
+          {(canDelete || canVerify) && employees.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="secondary"
+                style={{ fontSize: '0.85rem', padding: '4px 10px' }}
+                onClick={selectAll}
+              >
+                {selectedIds.size === employees.length ? 'Deselect all' : `Select all (${employees.length})`}
+              </button>
+              {canVerify && employees.some(e => e.verificationStatus === 'pending') && (
+                <button
+                  type="button"
+                  className="secondary"
+                  style={{ fontSize: '0.85rem', padding: '4px 10px' }}
+                  onClick={selectAllPending}
+                >
+                  Select all pending ({employees.filter(e => e.verificationStatus === 'pending').length})
+                </button>
+              )}
+              {selectedIds.size > 0 && (
+                <button
+                  type="button"
+                  className="secondary"
+                  style={{ fontSize: '0.85rem', padding: '4px 10px' }}
+                  onClick={clearSelection}
+                >
+                  Clear ({selectedIds.size})
+                </button>
+              )}
             </div>
-            <div className="actions" style={{ flexWrap: 'wrap', gap: '8px' }}>
-              {isTopLevelOrAdmin && (
-                employee.accountStatus === 'disabled' ? (
+          )}
+        </div>
+
+        {selectedIds.size > 0 && (canDelete || canVerify) && (
+          <div className="panel" style={{ backgroundColor: 'rgba(235, 134, 42, 0.08)', borderColor: 'rgba(235, 134, 42, 0.4)', padding: '12px 16px', marginBottom: '16px', borderRadius: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+              <strong>{selectedIds.size} employee(s) / candidate(s) selected</strong>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                {canVerify && employees.some(e => selectedIds.has(e.employeeId) && e.verificationStatus === 'pending') && (
+                  <>
+                    <select
+                      aria-label="Assign team for mass verification"
+                      value={bulkTeamId}
+                      onChange={e => setBulkTeamId(e.target.value)}
+                      style={{ margin: 0, padding: '6px 10px', maxWidth: '200px' }}
+                    >
+                      <option value="">No team assignment</option>
+                      {teams.map(team => <option key={team.teamId} value={team.teamId}>{team.name}</option>)}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={executeBulkVerify}
+                    >
+                      Mass Verify ({employees.filter(e => selectedIds.has(e.employeeId) && e.verificationStatus === 'pending').length})
+                    </button>
+                  </>
+                )}
+                {canDelete && (
+                  <button
+                    type="button"
+                    className="danger-button"
+                    disabled={busy}
+                    onClick={executeBulkDelete}
+                  >
+                    Bulk Delete / Layoffs ({selectedIds.size})
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {employees.length ? <ul className="member-list">{employees.map(employee => (
+          <li key={employee.employeeId} className="organization-employee" style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
+            {(canDelete || canVerify) && (
+              <input
+                type="checkbox"
+                checked={selectedIds.has(employee.employeeId)}
+                onChange={() => toggleSelect(employee.employeeId)}
+                aria-label={`Select ${employee.displayName}`}
+                style={{ marginTop: '8px', transform: 'scale(1.2)', cursor: 'pointer', accentColor: '#eb862a' }}
+              />
+            )}
+            <div style={{ flex: 1 }}>
+              <div className="employee-directory-entry">
+                <strong>
+                  {employee.displayName}
+                  {(isTopLevelOrAdmin || canProvision) && employee.accountStatus === 'disabled' && (
+                    <span className="badge-danger" style={{ marginLeft: 8, fontSize: '0.8em', padding: '2px 6px', borderRadius: 4 }}>Blocked</span>
+                  )}
+                </strong>
+                <span>
+                  {employee.jobTitle} · {employee.department}
+                  {(isTopLevelOrAdmin || canProvision) && employee.accessRole ? ` · ${employee.accessRole}` : ''}
+                </span>
+                <small>
+                  {employee.employeeCode}
+                  {(isTopLevelOrAdmin || canProvision) && employee.email ? ` · ${employee.email}` : ''}
+                  {employee.experienceLevel ? ` · ${employee.experienceLevel}` : ''}
+                </small>
+                {(isTopLevelOrAdmin || canProvision || canManageWork) && employee.verificationStatus && (
+                  <small>{employee.verificationStatus.replaceAll('-', ' ')} · {employee.employmentStatus.replaceAll('-', ' ')}</small>
+                )}
+                {employee.teams && employee.teams.length > 0 && <small>Teams: {employee.teams.map(team => team.name).join(', ')}</small>}
+              </div>
+              <div className="actions" style={{ flexWrap: 'wrap', gap: '8px' }}>
+                {isTopLevelOrAdmin && (
+                  employee.accountStatus === 'disabled' ? (
+                    <button
+                      className="secondary"
+                      type="button"
+                      title="Unblock account and restore access"
+                      disabled={busy}
+                      onClick={() => unblockEmployeeAccount(employee)}
+                    >
+                      Unblock account
+                    </button>
+                  ) : (
+                    <button
+                      className="danger-button"
+                      type="button"
+                      title="Block employee account based on executive authorization"
+                      disabled={busy}
+                      onClick={() => blockEmployeeAccount(employee)}
+                    >
+                      Block account
+                    </button>
+                  )
+                )}
+                {canProvision && (
                   <button
                     className="secondary"
                     type="button"
-                    title="Unblock account and restore access"
+                    title="Recover lost initial password or reset credentials"
                     disabled={busy}
-                    onClick={() => unblockEmployeeAccount(employee)}
+                    onClick={() => resetPassword(employee)}
                   >
-                    Unblock account
+                    Reset / Recover password
                   </button>
-                ) : (
+                )}
+                {canManageWork && ['fired', 'retired', 'departed', 'settled', 'on-leave'].includes(employee.employmentStatus) && (
+                  <button
+                    className="secondary"
+                    type="button"
+                    title="Hand over tasks to another active team member"
+                    disabled={busy}
+                    onClick={() => openHandover(employee)}
+                  >
+                    Hand over tasks
+                  </button>
+                )}
+                {canDelete && (
                   <button
                     className="danger-button"
                     type="button"
-                    title="Block employee account based on executive authorization"
+                    title="Delete employee account and company membership"
                     disabled={busy}
-                    onClick={() => blockEmployeeAccount(employee)}
+                    onClick={() => deleteEmployeeAccount(employee)}
                   >
-                    Block account
+                    Delete account
                   </button>
-                )
-              )}
-              {canProvision && (
+                )}
+              </div>
+              {employee.verificationStatus === 'verified' && canProvision && <div className="actions">
+                <label>
+                  Employment status
+                  <select
+                    aria-label={`Employment status for ${employee.displayName}`}
+                    value={statusEdits[employee.employeeId] || employee.employmentStatus}
+                    onChange={event => setStatusEdits(current => ({
+                      ...current,
+                      [employee.employeeId]: event.target.value
+                    }))}
+                  >
+                    <option value="working">Currently working</option>
+                    <option value="on-leave">On leave</option>
+                    <option value="retired">Retired</option>
+                    <option value="fired">Fired</option>
+                    <option value="departed">Departed</option>
+                    <option value="settled">Settlements approved</option>
+                  </select>
+                </label>
                 <button
                   className="secondary"
-                  type="button"
-                  title="Recover lost initial password or reset credentials"
-                  disabled={busy}
-                  onClick={() => resetPassword(employee)}
+                  disabled={busy || (statusEdits[employee.employeeId] || employee.employmentStatus) === employee.employmentStatus}
+                  onClick={() => updateEmploymentStatus(employee)}
                 >
-                  Reset / Recover password
+                  Update status
                 </button>
-              )}
-              {canManageWork && ['fired', 'retired', 'departed', 'settled', 'on-leave'].includes(employee.employmentStatus) && (
-                <button
-                  className="secondary"
-                  type="button"
-                  title="Hand over tasks to another active team member"
-                  disabled={busy}
-                  onClick={() => openHandover(employee)}
-                >
-                  Hand over tasks
-                </button>
-              )}
-              {canProvision && (
-                <button
-                  className="danger-button"
-                  type="button"
-                  title="Delete employee account and company membership"
-                  disabled={busy}
-                  onClick={() => deleteEmployeeAccount(employee)}
-                >
-                  Delete account
-                </button>
-              )}
-            </div>
-            {employee.verificationStatus === 'verified' && canProvision && <div className="actions">
-              <label>
-                Employment status
-                <select
-                  aria-label={`Employment status for ${employee.displayName}`}
-                  value={statusEdits[employee.employeeId] || employee.employmentStatus}
-                  onChange={event => setStatusEdits(current => ({
-                    ...current,
-                    [employee.employeeId]: event.target.value
-                  }))}
-                >
-                  <option value="working">Currently working</option>
-                  <option value="on-leave">On leave</option>
-                  <option value="retired">Retired</option>
-                  <option value="fired">Fired</option>
-                  <option value="departed">Departed</option>
-                  <option value="settled">Settlements approved</option>
-                </select>
-              </label>
-              <button
-                className="secondary"
-                disabled={busy || (statusEdits[employee.employeeId] || employee.employmentStatus) === employee.employmentStatus}
-                onClick={() => updateEmploymentStatus(employee)}
-              >
-                Update status
-              </button>
-            </div>}
-            {employee.verificationStatus === 'pending' && canVerify && <div className="actions">
-              <select aria-label={`Team for ${employee.displayName}`} value={assignments[employee.employeeId] || ''} onChange={event => setAssignments(current => ({ ...current, [employee.employeeId]: event.target.value }))}>
-                <option value="">Verify without team</option>{teams.map(team => <option key={team.teamId} value={team.teamId}>{team.name}</option>)}
-              </select>
-              <button disabled={busy} onClick={() => reviewEmployee(employee, 'verify')}>Verify hire</button>
-              <button className="secondary" disabled={busy} onClick={() => reviewEmployee(employee, 'reject')}>Reject</button>
-            </div>}
-            {employee.verificationStatus === 'verified' && canCreateTeams && teams.length > 0 &&
-              !employee.teams.length && <div className="actions">
-                <select aria-label={`Assign ${employee.displayName} to a team`} value={assignments[employee.employeeId] || ''} onChange={event => setAssignments(current => ({ ...current, [employee.employeeId]: event.target.value }))}>
-                  <option value="">Choose team</option>{teams.map(team => <option key={team.teamId} value={team.teamId}>{team.name}</option>)}
-                </select>
-                <button className="secondary" disabled={busy || !assignments[employee.employeeId]} onClick={() => assignEmployee(employee)}>Assign team</button>
               </div>}
+              {employee.verificationStatus === 'pending' && canVerify && <div className="actions">
+                <select aria-label={`Team for ${employee.displayName}`} value={assignments[employee.employeeId] || ''} onChange={event => setAssignments(current => ({ ...current, [employee.employeeId]: event.target.value }))}>
+                  <option value="">Verify without team</option>{teams.map(team => <option key={team.teamId} value={team.teamId}>{team.name}</option>)}
+                </select>
+                <button disabled={busy} onClick={() => reviewEmployee(employee, 'verify')}>Verify hire</button>
+                <button className="secondary" disabled={busy} onClick={() => reviewEmployee(employee, 'reject')}>Reject</button>
+              </div>}
+              {employee.verificationStatus === 'verified' && canCreateTeams && teams.length > 0 &&
+                !employee.teams.length && <div className="actions">
+                  <select aria-label={`Assign ${employee.displayName} to a team`} value={assignments[employee.employeeId] || ''} onChange={event => setAssignments(current => ({ ...current, [employee.employeeId]: event.target.value }))}>
+                    <option value="">Choose team</option>{teams.map(team => <option key={team.teamId} value={team.teamId}>{team.name}</option>)}
+                  </select>
+                  <button className="secondary" disabled={busy || !assignments[employee.employeeId]} onClick={() => assignEmployee(employee)}>Assign team</button>
+                </div>}
+            </div>
           </li>
         ))}</ul> : <p>No company employees have been submitted yet.</p>}
       </section>

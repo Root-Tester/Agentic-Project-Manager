@@ -12,13 +12,10 @@ const EMPLOYMENT_STATUSES = new Set(['working', 'on-leave', 'retired', 'fired', 
 const ACCESS_ROLES = new Set(COMPANY_ACCESS_ROLES.map(role => role.id));
 const employeeWriteRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 100
+  max: 1000,
+  standardHeaders: true,
+  legacyHeaders: false
 });
-
-function isCompanyManager(req) {
-  return ['owner', 'admin'].includes(req.tenant.role) ||
-    ['hr-manager', 'hr', 'manager'].includes(req.tenant.membership.capabilityProfile);
-}
 
 function isTopLevelOrAdmin(req) {
   if (['owner', 'admin'].includes(req.tenant?.role)) return true;
@@ -26,6 +23,12 @@ function isTopLevelOrAdmin(req) {
   const resp = req.tenant?.membership?.responsibility || '';
   return /executive|ceo|managing[\s_-]?director|director|owner|founder|co[\s_-]?founder|board|shareholder|investor|chairman|president/i.test(profile) ||
     /executive|ceo|managing[\s_-]?director|director|owner|founder|co[\s_-]?founder|board|shareholder|investor|chairman|president/i.test(resp);
+}
+
+function isCompanyManager(req) {
+  return isTopLevelOrAdmin(req) ||
+    ['owner', 'admin'].includes(req.tenant?.role) ||
+    ['hr-manager', 'hr', 'manager'].includes(req.tenant?.membership?.capabilityProfile);
 }
 
 function assertCanChangeRole(req, role) {
@@ -64,9 +67,11 @@ export function createOrganizationRouter(repository, accountAuth) {
     '/employees',
     createTenantAccessMiddleware(repository, { capability: 'people:read' }),
     async (req, res) => {
+      const isAuthorized = isTopLevelOrAdmin(req) || isCompanyManager(req);
       const employees = await repository.listEmployees(req.tenant.id, {
         subject: req.user.subject,
-        accessRole: req.tenant.membership.capabilityProfile
+        accessRole: req.tenant.membership?.capabilityProfile,
+        isAuthorized
       });
       res.json({ employees });
     }
@@ -149,6 +154,42 @@ export function createOrganizationRouter(repository, accountAuth) {
       } catch (error) {
         if (error instanceof ApiError) next(error);
         else if (error instanceof Error && /^(Only pending|The selected team)/.test(error.message)) {
+          next(new ApiError(400, error.message));
+        } else next(error);
+      }
+    }
+  );
+
+  router.post(
+    '/employees/bulk-verify',
+    createTenantAccessMiddleware(repository, { capability: 'people:write' }),
+    employeeWriteRateLimiter,
+    async (req, res, next) => {
+      try {
+        if (!isCompanyManager(req)) {
+          throw new ApiError(403, 'HR manager, company administrator, or executive access is required for verification.');
+        }
+        const { employeeIds, teamId = '' } = req.body || {};
+        if (!Array.isArray(employeeIds) || employeeIds.length === 0) {
+          throw new ApiError(400, 'Provide a non-empty array of employee IDs to verify.');
+        }
+        const result = await repository.bulkVerifyEmployees(
+          req.tenant.id,
+          employeeIds,
+          req.user.subject,
+          teamId
+        );
+        await repository.addAuditEvent({
+          tenantId: req.tenant.id,
+          actorSubject: req.user.subject,
+          actorName: req.user.name,
+          eventType: 'employees.bulk_verified',
+          details: { verifiedCount: result.verifiedCount, errors: result.errors }
+        });
+        res.json({ success: true, ...result });
+      } catch (error) {
+        if (error instanceof ApiError) next(error);
+        else if (error instanceof Error && /^(The selected team)/.test(error.message)) {
           next(new ApiError(400, error.message));
         } else next(error);
       }
@@ -400,6 +441,37 @@ export function createOrganizationRouter(repository, accountAuth) {
         });
 
         res.json({ success: true, deleted: result });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.post(
+    '/employees/bulk-delete',
+    createTenantAccessMiddleware(repository, { capability: 'people:write' }),
+    employeeWriteRateLimiter,
+    async (req, res, next) => {
+      try {
+        if (!isCompanyManager(req)) {
+          throw new ApiError(403, 'Company administrator, HR manager, or executive access is required to delete employee accounts.');
+        }
+        const { employeeIds } = req.body || {};
+        if (!Array.isArray(employeeIds) || employeeIds.length === 0) {
+          throw new ApiError(400, 'Provide a non-empty array of employee IDs to delete.');
+        }
+        const result = await repository.bulkDeleteEmployees(
+          req.tenant.id,
+          employeeIds
+        );
+        await repository.addAuditEvent({
+          tenantId: req.tenant.id,
+          actorSubject: req.user.subject,
+          actorName: req.user.name,
+          eventType: 'employees.bulk_deleted',
+          details: { deletedCount: result.deletedCount, employeeCodes: result.employeeCodes }
+        });
+        res.json({ success: true, ...result });
       } catch (error) {
         next(error);
       }

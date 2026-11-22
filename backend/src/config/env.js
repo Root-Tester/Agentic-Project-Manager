@@ -61,19 +61,24 @@ export function loadBackendConfig(env = process.env) {
     throw new Error('APM_PLATFORM_ADMIN_EMAILS must be a comma-separated list of valid email addresses.');
   }
 
- return {
-  port,
-  databasePath:
-    env.APM_DATABASE_PATH?.trim() ||
-    '.data/agentic-project-manager.sqlite',
-  storageLimitBytes,
-  issuer: 'agentic-project-manager',
-  audience: 'agentic-project-manager-web',
-  jwtSecret,
-  platformAdminEmails,
-  corsOrigins: [...new Set(corsOrigins)],
-  nodeEnv
-};
+  const rateLimitMax = Number(env.APM_RATE_LIMIT_MAX || env.RATE_LIMIT_MAX || 5000);
+  const rateLimitWindowMs = Number(env.APM_RATE_LIMIT_WINDOW_MS || env.RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000);
+
+  return {
+    port,
+    databasePath:
+      env.APM_DATABASE_PATH?.trim() ||
+      '.data/agentic-project-manager.sqlite',
+    storageLimitBytes,
+    rateLimitMax,
+    rateLimitWindowMs,
+    issuer: 'agentic-project-manager',
+    audience: 'agentic-project-manager-web',
+    jwtSecret,
+    platformAdminEmails,
+    corsOrigins: [...new Set(corsOrigins)],
+    nodeEnv
+  };
 
 
 }

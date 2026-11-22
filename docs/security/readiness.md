@@ -22,10 +22,9 @@ review.
   stored as salted `bcrypt` hashes (cost factor 12) with backward compatibility
   for legacy `scrypt` hashes. Authentication uses unique session IDs and signed
   HS256 JWT bearer tokens with issuer, audience, and expiry validation. Session
-  validity is 12 hours for standard members and at least 18 hours for CEO,
-  executive, and owner accounts. Active sessions persist across page refreshes
-  until voluntary sign-out or session expiration, at which point the client
-  automatically logs out and refreshes the application. Newly provisioned owner
+  validity is **15 hours** for standard employees and **20 hours** for CEOs, executives,
+  and owners. Active sessions persist across page refreshes until voluntary logout or
+  session expiration, at which point the client automatically logs out and refreshes the application. Newly provisioned owner
   and employee accounts receive a temporary password and must change it before
   accessing tenant data. Terms of Service, Privacy Policy, and Security Policy
   acceptance is recorded upon setup and first login.

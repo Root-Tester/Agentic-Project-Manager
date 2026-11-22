@@ -16,9 +16,17 @@ handling and operational limitations.
   `.data/agentic-project-manager.sqlite`.
 - `APM_STORAGE_LIMIT_BYTES`: optional logical storage cap. The default is
   500 MiB; the minimum accepted value is 1 MiB.
+- `APM_RATE_LIMIT_MAX`: maximum requests allowed per rate limit window. The default
+  is 5,000 requests per 15 minutes to comfortably accommodate active teams and
+  rich client dashboards.
+- `APM_RATE_LIMIT_WINDOW_MS`: rate limit window duration in milliseconds (default:
+  900,000 ms / 15 minutes).
+- `APM_KEEP_ALIVE_URL` / `RENDER_EXTERNAL_URL`: optional self-ping URL to prevent
+  idle instances from sleeping on free/ephemeral cloud tiers (such as Render or Hugging Face).
 - `APM_PLATFORM_ADMIN_EMAILS`: comma-separated server-side allowlist of
   trusted addresses that may bootstrap platform administrator accounts. If
-  unset, new platform administrator setup and company creation are disabled.
+  unset, platform administrator bootstrap is disabled, though open company
+  registration may still be used if configured.
 - `CORS_ORIGINS`: optional comma-separated exact origins for cross-origin API
   requests. Prefer serving the frontend and API on one origin.
 - `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`: optional
